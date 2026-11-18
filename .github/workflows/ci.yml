@@ -184,6 +184,10 @@ jobs:
           else
             exit "$code"
           fi
+          # Exporté pour l'étape de dérive : elle régénère docs/data.json et doit partir du
+          # même dossier que le déploiement. Codé en dur sur data/, elle publierait le
+          # dossier du dépôt alors que le catalogue réel vient du Drive.
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
           python scripts/compute_metrics.py --source "$dir" --out build/data.json
 
       # Codes de sortie de check_editorial.py : 0 rien à faire, 3 valeurs recopiées dans
@@ -204,8 +208,17 @@ jobs:
           if [ "$code" -ne 3 ]; then
             exit "$code"
           fi
+          # --apply renvoie 3 lui aussi, par contrat, même quand la réécriture a réussi :
+          # c'est le code « dérive recopiable », pas un code d'erreur. Sans ce set +e, le
+          # set -e rétabli ci-dessus tue l'étape ici et la pull request n'est jamais ouverte.
+          set +e
           python scripts/check_editorial.py --catalog build/data.json --apply
-          python scripts/compute_metrics.py --source data --out docs/data.json
+          applique=$?
+          set -e
+          if [ "$applique" -ne 3 ] && [ "$applique" -ne 0 ]; then
+            exit "$applique"
+          fi
+          python scripts/compute_metrics.py --source "${{ steps.catalogue.outputs.dir }}" --out docs/data.json
           echo "derive=1" >> "$GITHUB_OUTPUT"
 
       # Branche réservée à ce job : elle est réécrite à chaque dérive, ce qui met à jour la
