@@ -16,14 +16,14 @@ Capturé le 2026-11-05/06 ; pour les scores MyBestSim, voir MYBESTSIM_CAPTURED.
 # ouvre une pull request quand un score change ; la fusionner reste une décision humaine.
 # MYBESTSIM_CAPTURED est la date du dernier relevé : le script la réécrit avec les valeurs,
 # donc ne pas la modifier à la main sans avoir réellement rouvert la page.
-MYBESTSIM_CAPTURED = "2026-11-18"
+MYBESTSIM_CAPTURED = "2026-12-11"
 
 MYBESTSIM_SCORES = {
-    "Airalo": 72,
+    "Airalo": 75,
     "Saily": 72,
     "Holafly": 75,
-    "Yesim": 75,
-    "Roamic": 79,
+    "Yesim": 78,
+    "Roamic": 75,
 }
 
 # Notes Trustpilot (/5), retenues uniquement pour les fournisseurs à plus de 2 500 avis

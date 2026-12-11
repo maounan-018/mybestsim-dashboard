@@ -52461,8 +52461,13 @@
   "composite_scores": {
     "version_a_mybestsim": [
       {
-        "provider": "Roamic",
-        "score": 79.0,
+        "provider": "Yesim",
+        "score": 78.0,
+        "editorial_source": "mybestsim"
+      },
+      {
+        "provider": "Airalo",
+        "score": 75.0,
         "editorial_source": "mybestsim"
       },
       {
@@ -52471,13 +52476,8 @@
         "editorial_source": "mybestsim"
       },
       {
-        "provider": "Yesim",
+        "provider": "Roamic",
         "score": 75.0,
-        "editorial_source": "mybestsim"
-      },
-      {
-        "provider": "Airalo",
-        "score": 72.0,
         "editorial_source": "mybestsim"
       },
       {
