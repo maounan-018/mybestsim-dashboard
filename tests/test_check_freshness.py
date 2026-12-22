@@ -14,7 +14,7 @@ import pytest
 SCRIPTS = os.path.join(os.path.dirname(__file__), "..", "scripts")
 sys.path.insert(0, SCRIPTS)
 
-from check_freshness import DELAI_JOURS, ages, format_avis, main
+from check_freshness import DELAI_JOURS, PREAVIS_JOURS, ages, format_avis, main
 from editorial_sources import (
     TRUSTPILOT_MIN_REVIEWS,
     TRUSTPILOT_SCORES,
@@ -159,3 +159,45 @@ class TestCatalogProviders:
         from catalog_providers import near_matches
         assert near_matches("Maya", ["Maya Mobile", "Airalo"]) == ["Maya Mobile"]
         assert near_matches("Airalo", ["Airalo"]) == []
+
+
+class TestPreavis:
+    """Le palier d'avertissement avant la péremption.
+
+    Les relevés Trustpilot se font à la main. Sans préavis, le contrôle passe du silence au
+    rouge d'un coup : c'est ce qui s'est produit en décembre 2026, où l'échec nocturne a été
+    ignoré pendant dix-sept jours. L'avertissement doit sortir avant l'échéance, sans faire
+    échouer le passage.
+    """
+
+    def test_avertit_avant_la_peremption_sans_echouer(self, capsys):
+        # Relevés du 2026-11-05 ; au 1er décembre ils ont 26 jours, donc dans la fenêtre
+        # des dix derniers jours avant le délai de 30.
+        assert main(["--today", "2026-12-01"]) == 0
+        sortie = capsys.readouterr().out
+        assert "::warning::" in sortie
+        assert "périment dans 4 jours" in sortie
+        assert "OK —" in sortie
+
+    def test_se_tait_quand_tout_est_frais(self, capsys):
+        assert main(["--today", "2026-11-09"]) == 0
+        assert "::warning::" not in capsys.readouterr().out
+
+    def test_rien_a_la_veille_de_la_fenetre(self, capsys):
+        # 19 jours : encore un jour avant d'entrer dans la fenêtre de préavis.
+        assert main(["--today", "2026-11-24"]) == 0
+        assert "::warning::" not in capsys.readouterr().out
+
+    def test_le_perime_prime_sur_l_avertissement(self, capsys):
+        assert main(["--today", "2027-01-10"]) == 1
+        sortie = capsys.readouterr().out
+        assert "PÉRIMÉ" in sortie
+        assert "::warning::" not in sortie
+
+    def test_la_fenetre_suit_le_delai_configure(self, capsys):
+        # Avec --max-age 50, les 47 jours au 2026-12-22 tombent dans les dix derniers.
+        assert main(["--today", "2026-12-22", "--max-age", "50"]) == 0
+        assert "::warning::" in capsys.readouterr().out
+
+    def test_le_preavis_est_plus_court_que_le_delai(self):
+        assert 0 < PREAVIS_JOURS < DELAI_JOURS

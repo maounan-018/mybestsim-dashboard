@@ -37,6 +37,14 @@ from editorial_sources import (
 
 DELAI_JOURS = 30
 
+# Palier d'avertissement, en jours avant la péremption. Les relevés Trustpilot se font à la
+# main et il faut quelques jours pour trouver le temps de les faire : sans ce palier, le
+# contrôle passe du silence au rouge d'un coup. C'est ce qui s'est produit en décembre 2026
+# — les douze relevés ont expiré le 5, et l'échec nocturne est resté ignoré jusqu'au 22,
+# parce qu'un rouge permanent ne veut plus rien dire. L'avertissement sort en annotation
+# GitHub, qui remonte dans le résumé du passage sans le faire échouer.
+PREAVIS_JOURS = 10
+
 # Seuil affiché avec une espace comme séparateur de milliers (« 2 500 »).
 SEUIL_AFFICHE = f"{TRUSTPILOT_MIN_REVIEWS:,}".replace(",", " ")
 
@@ -169,6 +177,17 @@ def main(argv=None) -> int:
         return 1
 
     plus_vieux = lignes[0]
+
+    # Rien n'est périmé, mais quelque chose approche-t-il de l'échéance ? L'avertissement
+    # part avant le mur, pour laisser le temps de faire le relevé sans passer par un échec.
+    bientot = [l for l in lignes if l["age"] > args.max_age - PREAVIS_JOURS]
+    if bientot:
+        restant = args.max_age - plus_vieux["age"]
+        jours = "jour" if restant == 1 else "jours"
+        print(f"\n::warning::{len(bientot)} relevé(s) Trustpilot périment dans "
+              f"{restant} {jours} — à re-vérifier avant que le contrôle échoue : "
+              + ", ".join(f"{l['provider']} ({l['age']} j)" for l in bientot))
+
     print(f"\nOK — les {len(lignes)} relevés ont moins de {args.max_age} jours "
           f"(le plus ancien : {plus_vieux['provider']}, {plus_vieux['age']} j).")
     return 0
