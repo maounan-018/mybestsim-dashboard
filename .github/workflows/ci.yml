@@ -9,6 +9,14 @@ on:
     # Chaque jour à 05:00 UTC : récupère les CSV depuis Google Drive et republie le site.
     - cron: "0 5 * * *"
   workflow_dispatch:
+    inputs:
+      repetition_derive:
+        description: >-
+          Répétition : fausse une note stockée pour éprouver toute la chaîne de dérive
+          (détection, réécriture, commit, poussée en --dry-run) sans attendre que MyBestSim
+          bouge un score. Ne modifie rien sur main.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -105,6 +113,34 @@ jobs:
           cp -r docs/. site/
           python scripts/compute_metrics.py --source "${{ steps.source.outputs.dir }}" --out site/data.json
 
+      # Garde-fou : le site attribue nommément des notes à MyBestSim. Entre le 3 et le 22
+      # décembre 2026 il en a publié quatre qui ne correspondaient plus à leur page, parce
+      # que ce job ignorait complètement le contrôle éditorial. Il le consulte maintenant,
+      # sans rien écrire, et distingue les deux cas :
+      #   - code 3, recopie mécanique : on publie quand même et on avertit. Le job
+      #     editorial-drift aligne main dans le même passage, la publication suivante
+      #     reprendra la valeur juste. Retenir le site ici ferait du rouge permanent pour
+      #     une divergence qui se répare toute seule en une nuit.
+      #   - tout autre code : un humain doit trancher (score disparu de leur page,
+      #     ressemblance de noms). On retient la publication plutôt que de mettre en ligne
+      #     une attribution dont on ne répond plus.
+      # L'âge des relevés Trustpilot ne retient volontairement rien : ces notes ne changent
+      # pas entre deux publications, et bloquer le site pour elles priverait le catalogue de
+      # ses mises à jour quotidiennes.
+      - name: Refuse de publier une attribution éditoriale douteuse
+        shell: bash
+        run: |
+          set +e
+          python scripts/check_editorial.py --catalog site/data.json | tee -a "$GITHUB_STEP_SUMMARY"
+          code=${PIPESTATUS[0]}
+          set -e
+          case "$code" in
+            0) echo "Scores conformes à leur page publique." ;;
+            3) echo "::warning::Un score a changé chez MyBestSim. Le site part avec l'ancienne valeur ; editorial-drift aligne main et la publication suivante la reprendra." ;;
+            *) echo "::error::Arbitrage éditorial nécessaire — publication retenue, le site garde sa version précédente."
+               exit 1 ;;
+          esac
+
       # Publication sur Cloudflare Pages, par téléversement direct.
       #
       # Le nom du projet passe par un secret, et pas en clair : il détermine l'adresse
@@ -139,9 +175,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: write
     steps:
+      # fetch-depth: 0 — le job commite sur main et rebase avant de pousser ; un dépôt
+      # superficiel fait échouer le rebase.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -191,9 +230,29 @@ jobs:
           python scripts/compute_metrics.py --source "$dir" --out build/data.json
 
       # Codes de sortie de check_editorial.py : 0 rien à faire, 3 valeurs recopiées dans
-      # editorial_sources.py (une PR suit), 1 page illisible ou arbitrage humain (échec).
-      # docs/data.json est régénéré depuis data/ (et non depuis le Drive) pour que la PR ne
-      # contienne que l'effet du score, sans y mêler un changement de catalogue.
+      # editorial_sources.py (un commit sur main suit), 1 page illisible ou arbitrage humain
+      # (échec). docs/data.json est régénéré depuis le même dossier que le déploiement, pour
+      # que le commit ne porte que l'effet du score, sans y mêler un changement de catalogue.
+      # Éprouve le chemin complet de la dérive à la demande. Il ne s'était encore jamais
+      # exécuté en vrai quand on l'a cru réparé le 18 novembre : le passage vert de ce
+      # jour-là avait emprunté le chemin « rien à faire ». Fausser une note ici force le
+      # chemin « dérive détectée », et comme le script réécrit ensuite la valeur réellement
+      # publiée, la copie de travail retombe sur celle de main : le commit n'a rien à
+      # enregistrer et la poussée se fait en --dry-run. Rien n'est écrit sur main.
+      - name: Fausse une note pour la répétition
+        if: inputs.repetition_derive
+        shell: bash
+        run: |
+          python - <<'PY'
+          import re, pathlib
+          p = pathlib.Path("scripts/editorial_sources.py")
+          s = p.read_text(encoding="utf-8")
+          bloc = re.search(r"MYBESTSIM_SCORES.*?\{(.*?)\}", s, re.S).group(1)
+          nom, valeur = re.search(r'"([^"]+)":\s*(\d+),', bloc).groups()
+          p.write_text(s.replace(f'"{nom}": {valeur},', f'"{nom}": 1,', 1), encoding="utf-8")
+          print(f"Répétition : {nom} faussé à 1 (valeur stockée : {valeur}).")
+          PY
+
       - name: Compare les scores stockés à la page MyBestSim
         id: derive
         shell: bash
@@ -221,32 +280,45 @@ jobs:
           python scripts/compute_metrics.py --source "${{ steps.catalogue.outputs.dir }}" --out docs/data.json
           echo "derive=1" >> "$GITHUB_OUTPUT"
 
-      # Branche réservée à ce job : elle est réécrite à chaque dérive, ce qui met à jour la
-      # pull request ouverte au lieu d'en empiler une par nuit. Une PR poussée avec
-      # GITHUB_TOKEN ne redéclenche pas les workflows : les tests tourneront à la fusion.
-      - name: Ouvre la pull request de mise à jour
+      # Commit direct sur main, et non plus une pull request. Deux raisons :
+      #   - « GitHub Actions is not permitted to create or approve pull requests » est un
+      #     réglage du dépôt, désactivé par défaut : gh pr create échouait chaque nuit et la
+      #     correction restait sur une branche que personne ne regardait (19 jours de scores
+      #     faux servis en production avant qu'on s'en aperçoive) ;
+      #   - recopier un score que le script vient de lire sur leur page est mécanique, et
+      #     check_editorial distingue déjà ce cas (code 3) des cas qui demandent un arbitrage
+      #     (code 1 : score disparu, ressemblance de noms). L'arbitrage reste humain et rouge.
+      - name: Aligne les scores sur main
         if: steps.derive.outputs.derive == '1'
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          branche=derive-scores-mybestsim
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B "$branche"
           git add scripts/editorial_sources.py docs/data.json
           if git diff --cached --quiet; then
-            echo "Aucun changement à proposer."
+            echo "Aucun changement à enregistrer."
+            if [ "${{ inputs.repetition_derive }}" = "true" ]; then
+              # Attendu en répétition : la note faussée a été réécrite avec la valeur
+              # réellement publiée, qui est déjà celle de main. On valide quand même l'accès
+              # en écriture, la seule chose que ce chemin ne montrerait pas autrement.
+              git push --dry-run origin HEAD:main
+              echo "Répétition : chaîne complète parcourue ; la valeur réécrite est déjà celle de main, et l'accès en écriture est validé." >> "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           git commit -m "Aligne les scores MyBestSim sur leur page publique"
-          git push --force origin "$branche"
-          ouverte=$(gh pr list --head "$branche" --state open --json number --jq '.[].number')
-          if [ -n "$ouverte" ]; then
-            echo "Pull request #$ouverte mise à jour."
-            exit 0
+          # rebase : une nuit où un commit humain est arrivé entre-temps ne doit pas écraser
+          # son travail ni échouer bêtement.
+          git pull --rebase origin main
+          if [ "${{ inputs.repetition_derive }}" = "true" ]; then
+            # À blanc : la poussée contacte le distant et vérifie que la référence pourrait
+            # avancer (droits, protection de branche), sans rien écrire.
+            git push --dry-run origin HEAD:main
+            echo "Répétition : poussée validée à blanc, rien n'a été écrit sur main." >> "$GITHUB_STEP_SUMMARY"
+          else
+            git push origin HEAD:main
+            echo "Scores alignés sur main ; la publication suivante les reprendra." >> "$GITHUB_STEP_SUMMARY"
           fi
-          gh pr create --base main --head "$branche"             --title "Aligne les scores MyBestSim sur leur page publique"             --body "Leur page publique ne donne plus les mêmes scores que scripts/editorial_sources.py. Les valeurs et la date de relevé ont été recopiées, et docs/data.json régénéré. Le résumé du run dit quel score a changé. À vérifier sur https://mybestsim.com/en/best-esim-providers/ avant de fusionner."
 
       # Trustpilot ne peut pas être interrogé (robots.txt : Disallow: / ; pages en 403), donc
       # la seule chose automatisable est l'âge du relevé manuel. « always() » pour que le

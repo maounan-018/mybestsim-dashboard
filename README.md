@@ -53,7 +53,7 @@ docs/                    le site, publié sur Cloudflare Pages
   data.json               généré par compute_metrics.py et régénéré à chaque publication :
                           une retouche à la main serait écrasée au passage suivant
   assets/                 logo MyBestSim
-tests/                    108 tests (calculs, récupération des CSV, contrôles éditoriaux,
+tests/                    114 tests (calculs, récupération des CSV, contrôles éditoriaux,
                           parité Python/navigateur)
 .github/workflows/ci.yml  tests, parité, publication quotidienne, dérive éditoriale
 requirements-dev.txt      dépendances + Playwright (test de parité navigateur)
@@ -106,17 +106,28 @@ chaque pull request, **tous les jours à 05:00 UTC** et à la demande (onglet Ac
   Le manifeste des liens est fourni à l'exécution, jamais stocké dans le dépôt ; sans lui,
   le pipeline utilise le dossier `data/`. Tout autre échec — fichier non partagé, réseau —
   arrête la publication plutôt que de mettre en ligne des données périmées sans le dire.
+  Avant de publier, le job consulte aussi le contrôle éditorial, en lecture seule : si un
+  arbitrage humain est nécessaire, il retient la mise en ligne, car le site attribue ces
+  notes nommément à MyBestSim. Une simple recopie en attente, elle, ne retient rien — elle se
+  répare d'elle-même à la publication suivante.
   `docs/data.json` commité n'est donc qu'un instantané : la version publiée est régénérée à
   chaque exécution.
-- **editorial-drift** (quotidien uniquement) : compare `MYBESTSIM_SCORES` à la page
-  publique de MyBestSim et échoue si un score a changé. Les notes Trustpilot, elles, ne
+- **editorial-drift** (quotidien uniquement, ou à la demande) : compare `MYBESTSIM_SCORES`
+  à la page publique de MyBestSim. Le déclenchement manuel accepte l'option
+  **« répétition »**, qui fausse une note pour éprouver toute la chaîne — détection,
+  réécriture, commit, poussée à blanc — sans attendre que MyBestSim bouge un score et sans
+  rien écrire sur `main`. Elle existe parce que ce chemin a été cru réparé sur la foi d'un
+  passage vert qui ne l'avait jamais emprunté. Les notes Trustpilot, elles, ne
   peuvent pas être vérifiées automatiquement : leur `robots.txt` interdit tout le site aux
   robots (`User-agent: *` puis `Disallow: /`), leurs pages comme `api.trustpilot.com`
   répondent 403, et la seule voie officielle (API Data Solutions) passe par un contrat
   commercial. Ce qui est automatisable, c'est de ne pas les laisser vieillir en silence :
   `check_freshness.py` compare la date de relevé de chaque fournisseur à la date du jour et
-  fait échouer le job au-delà de 30 jours, avec la liste des pages à ouvrir. La mise à jour
-  reste humaine (`--checklist` imprime le relevé à cocher).
+  avertit à partir du vingtième jour, puis fait échouer le job au-delà de 30, avec la liste
+  des pages à ouvrir. Le palier d'avertissement existe parce qu'un contrôle qui passe du
+  silence au rouge d'un coup finit ignoré : l'échec de décembre 2026 est resté sans réaction
+  pendant dix-sept nuits. La mise à jour reste humaine (`--checklist` imprime le relevé à
+  cocher).
 
 ## Ajouter un fournisseur
 
@@ -134,9 +145,12 @@ jour, à partir du catalogue régénéré (et non d'un instantané commité).
   Leur classement est éditorial et il bouge — Holafly est passé de 67 à 75 en cinq jours —
   donc le contrôle quotidien ne se contente pas d'alerter : quand un score a changé chez
   eux, il recopie la valeur et la date dans `editorial_sources.py`, régénère `docs/data.json`
-  et **ouvre une pull request**. La fusionner reste une décision humaine, mais elle se prend
-  sur un diff au lieu de se prendre sur un rappel, et le job ne reste pas rouge toutes les
-  nuits en attendant. Deux cas ne sont jamais recopiés et font échouer le job : un score
+  et **commite directement sur `main`**. Ce fut d'abord une pull request, jusqu'à ce que
+  l'expérience tranche : « GitHub Actions is not permitted to create or approve pull
+  requests » est un réglage du dépôt désactivé par défaut, donc `gh pr create` échouait
+  chaque nuit et la correction dormait sur une branche que personne ne regardait — le site a
+  servi quatre scores faux pendant dix-neuf jours. Recopier une valeur que le script vient de
+  lire sur leur page est mécanique ; c'est l'attente d'un humain qui a coûté cher. Deux cas ne sont jamais recopiés et font échouer le job : un score
   stocké qui a disparu de leur page (l'ont-ils déclassé ou renommé ?) et une page dont on lit
   moins de cinq scores, signe que leur balisage a changé. Le rapprochement des noms se fait à la casse et à la
   ponctuation près (« aloSIM » = « AloSim ») ; une ressemblance seulement partielle
@@ -256,9 +270,10 @@ Sources et dates de capture des scores éditoriaux : voir les commentaires de
   de route — dont la lecture du code pays « NA » (Amérique du Nord), que pandas interprète
   par défaut comme une valeur manquante — et la correspondance entre `docs/data.json` et les
   CSV du dépôt.
-- **26 sur la fraîcheur des relevés Trustpilot** : calcul de l'âge, seuil configurable, date
-  de relevé incohérente, détection d'un fournisseur jamais relevé, et vérification qu'aucun
-  module réseau n'est importé par le script — leurs conditions d'utilisation l'interdisent.
+- **32 sur la fraîcheur des relevés Trustpilot** : calcul de l'âge, seuil configurable, date
+  de relevé incohérente, détection d'un fournisseur jamais relevé, palier d'avertissement qui
+  prévient avant la péremption sans faire échouer le passage, et vérification qu'aucun module
+  réseau n'est importé par le script — leurs conditions d'utilisation l'interdisent.
 - **18 sur la récupération des CSV** : extraction de l'identifiant d'un lien de partage,
   réponse HTML renvoyée à la place d'un CSV, échecs groupés, choix du manifeste, et garde-fou
   contre un lien réel laissé dans un fichier suivi par git.
