@@ -52466,11 +52466,6 @@
         "editorial_source": "mybestsim"
       },
       {
-        "provider": "Airalo",
-        "score": 75.0,
-        "editorial_source": "mybestsim"
-      },
-      {
         "provider": "Holafly",
         "score": 75.0,
         "editorial_source": "mybestsim"
@@ -52481,8 +52476,13 @@
         "editorial_source": "mybestsim"
       },
       {
+        "provider": "Airalo",
+        "score": 74.0,
+        "editorial_source": "mybestsim"
+      },
+      {
         "provider": "Saily",
-        "score": 73.0,
+        "score": 72.0,
         "editorial_source": "mybestsim"
       },
       {
